@@ -23,3 +23,6 @@ Risk levels, stock site detection, skip small images.
 
 ## Step 8
 Separate template, styling and loading state.
+
+## Step 9a
+Rate limit, daily Vision cap, debug off by default.

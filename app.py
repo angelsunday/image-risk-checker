@@ -15,7 +15,14 @@ from dotenv import load_dotenv       # loads the .env file
 
 from concurrent.futures import ThreadPoolExecutor   # runs several tasks at once
 
+import threading                     # lets parallel tasks share a counter safely
+from datetime import date            # today's date, for the daily cap
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address   # identifies visitors by IP
+
 app = Flask(__name__)
+limiter = Limiter(get_remote_address, app=app)   # counts are kept in memory
+
 MAX_BYTES = 5 * 1024 * 1024           # refuse pages bigger than 5 MB
 # tell websites who is asking; some block the default "python-requests" name
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; ImageRiskChecker/0.1)"}
@@ -25,6 +32,20 @@ API_KEY = os.getenv("GOOGLE_API_KEY")
 VISION_LIMIT = 24
 
 WORKERS = 6    # images handled at the same time (higher is harder on the scanned site)
+
+DAILY_VISION_CAP = 30                          # Google searches per day, all visitors
+usage = {"day": date.today(), "count": 0}      # resets if the app restarts
+usage_lock = threading.Lock()
+
+def take_vision_unit():
+    """Reserve one Google search. False once today's cap is reached."""
+    with usage_lock:                           # one thread at a time
+        if usage["day"] != date.today():       # new day: start again
+            usage.update(day=date.today(), count=0)
+        if usage["count"] >= DAILY_VISION_CAP:
+            return False
+        usage["count"] += 1
+        return True
 
 MIN_SIDE = 200    # smaller images are treated as logos/icons
 STOCK_SITES = ("shutterstock.com", "gettyimages.com", "istockphoto.com", "alamy.com","dreamstime.com", "depositphotos.com", "stock.adobe.com", "123rf.com")
@@ -41,7 +62,7 @@ def is_public_url(url):
         return False
     # every IP must be public (item[4][0] is the IP; "%..." is an IPv6 suffix)
     return all(ipaddress.ip_address(item[4][0].split("%")[0]).is_global
-               for item in results)
+            for item in results)
 
 def fetch(url):
     """Download a page, checking the address at every redirect."""
@@ -113,8 +134,8 @@ def find_online(data, own_url):
         "features": [{"type": "WEB_DETECTION", "maxResults": 10}],
     }]}
     response = requests.post("https://vision.googleapis.com/v1/images:annotate",
-                             headers={"X-goog-api-key": API_KEY},   # keeps key out of URLs
-                             json=body, timeout=20)
+                            headers={"X-goog-api-key": API_KEY},   # keeps key out of URLs
+                            json=body, timeout=20)
     response.raise_for_status()
     result = response.json()["responses"][0]
     if "error" in result:                      # Google can report errors per image
@@ -151,7 +172,7 @@ def judge(row, data, page_url, use_vision):
     if data is None:                               # already skipped or unreadable
         return row
     searched_ok = False
-    if use_vision and API_KEY:
+    if use_vision and API_KEY and take_vision_unit():
         try:
             row["matches"] = find_online(data, page_url)
             searched_ok = True
@@ -183,6 +204,7 @@ def scan_images(urls, page_url):
     return sorted(rows, key=lambda r: ORDER[r["risk"]])
 
 @app.route("/", methods=["GET", "POST"])
+@limiter.limit("5 per minute; 30 per day", methods=["POST"])   # per visitor
 def index():
     message, images = "", [] #empty on the first visit
     if request.method == "POST":      # the form was submitted
@@ -195,5 +217,9 @@ def index():
             message = f"Could not fetch: {error}"
     return render_template("index.html", message=message, images=images)
 
+@app.errorhandler(429)               # 429 means "too many requests"
+def too_many(error):
+    return render_template("index.html", images=[],
+                        message="Too many scans. Please try again later."), 429
 if __name__ == "__main__":
-    app.run(debug=True)               # local development only
+        app.run(debug=os.getenv("FLASK_DEBUG") == "1")   # debug is off unless you ask for it
