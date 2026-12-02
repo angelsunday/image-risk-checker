@@ -14,3 +14,6 @@ Fetch pages safely (block private addresses, limit size, send User-Agent).
 
 ## Step 4
 List the images on a page.
+
+## Step 5
+Read EXIF, IPTC and XMP copyright metadata.

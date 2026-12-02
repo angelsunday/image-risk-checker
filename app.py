@@ -5,6 +5,9 @@ from urllib.parse import urljoin, urlparse   # tools for working with URLs
 import requests                       # downloads pages
 from flask import Flask, request, render_template_string
 from bs4 import BeautifulSoup        # searches through HTML
+import io                              # treats downloaded bytes like a file
+import re                              # text pattern search
+from PIL import Image, IptcImagePlugin # opens images and reads IPTC
 
 app = Flask(__name__)
 MAX_BYTES = 5 * 1024 * 1024           # refuse pages bigger than 5 MB
@@ -22,8 +25,10 @@ PAGE = """
 </form>
 <p>{{ message }}</p>
 {% for image in images %} <!-- reapeat for every image -->
-<p><img src="{{image}}" width="150" alt=""><br>
-<a href="{{image}}">{{image}}</a></p>
+<p><img src="{{image.url}}" width="150" alt=""><br>
+<strong>{{ image.status }}</strong><br>
+{% for label, value in image.meta.items() %}{{ label }}: {{ value }}<br>{% endfor%}
+<a href="{{ image.url }}">{{ image.url }}</a></p>
 {%endfor%}
 """
 
@@ -74,6 +79,45 @@ def find_images(html, base_url):
             images.append(full)
     return images
 
+def read_metadata(data):
+    """Return any author/copyright fields stored inside an image."""
+    found = {}
+    image = Image.open(io.BytesIO(data))
+
+    # EXIF (mostly from cameras): 0x8298 is Copyright, 0x013B is Artist
+    exif = image.getexif()
+    for tag, label in ((0x8298, "Copyright"), (0x013B, "Author")):
+        value = str(exif.get(tag, "")).strip()
+        if value:
+            found[label] = value
+
+    # IPTC (used by photographers and agencies)
+    iptc = IptcImagePlugin.getiptcinfo(image) or {}
+    for key, label in (((2, 116), "Copyright"), ((2, 80), "Author"), ((2, 110), "Credit")):
+        value = iptc.get(key)
+        if isinstance(value, list):        # a field can appear more than once
+            value = value[0]
+        if value and value.strip():
+            found.setdefault(label, value.decode("utf-8", "replace").strip())
+
+    # XMP (a block of XML text inside the file)
+    text = data.decode("utf-8", "ignore")
+    for field, label in (("rights", "Copyright"), ("creator", "Author")):
+        match = re.search(rf"<dc:{field}>.*?<rdf:li[^>]*>([^<]+)</rdf:li>", text, re.S)
+        if match:
+            found.setdefault(label, match.group(1).strip())
+    return found
+
+def check_image(url):
+    """Download one image and describe what was found."""
+    try:
+        data, _ = fetch(url)               # same safety checks as for pages
+        meta = read_metadata(data)
+        status = "Has ownership info: check it" if meta else "No metadata (not proof it's free)"
+    except Exception:                      # one bad image or SVG must not stop the scan
+        meta, status = {}, "Could not read"
+    return {"url": url, "meta": meta, "status": status}
+
 @app.route("/", methods=["GET", "POST"])
 def index():
     message, images = "", [] #empty on the first visit
@@ -82,6 +126,7 @@ def index():
             html, final_url = fetch(request.form.get("url", ""))
             images = find_images(html, final_url)
             message = f"Found {len(images)} images"
+            images = [check_image(u) for u in images[:30]] #check the first 30 images only
         except (ValueError, requests.RequestException) as error:
             message = f"Could not fetch: {error}"
     return render_template_string(PAGE, message=message, images=images)
