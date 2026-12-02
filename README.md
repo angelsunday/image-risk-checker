@@ -8,3 +8,6 @@ Flask page with a URL form.
 
 ## Step 2
 Flask page with a URL form.
+
+## Step 3
+Fetch pages safely (block private addresses, limit size, send User-Agent).
