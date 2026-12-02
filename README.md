@@ -20,3 +20,6 @@ Read EXIF, IPTC and XMP copyright metadata.
 
 ## Step 7
 Risk levels, stock site detection, skip small images.
+
+## Step 8
+Separate template, styling and loading state.

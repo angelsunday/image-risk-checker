@@ -1,0 +1,79 @@
+/* page layout */
+body {
+  font-family: system-ui, sans-serif;
+  max-width: 850px;
+  margin: 2rem auto;
+  padding: 0 1rem;
+  background: #f6f7f9;
+  color: #222;
+}
+
+/* search form */
+form {
+  display: flex;
+  gap: 0.5rem;
+}
+input {
+  flex: 1;
+  padding: 0.7rem;
+}
+button {
+  padding: 0.7rem 1.4rem;
+  cursor: pointer;
+}
+
+/* image cards: picture on the left, details on the right */
+.card {
+  display: flex;
+  gap: 1rem;
+  background: #fff;
+  padding: 1rem;
+  margin: 1rem 0;
+  border-radius: 8px;
+}
+.card img {
+  width: 160px;
+  height: 110px;
+  object-fit: cover;
+}
+.card div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+} /* wrap long links */
+
+/* risk badges */
+.badge {
+  display: inline-block;
+  padding: 0.2rem 0.6rem;
+  margin: 0.2rem 0;
+  border-radius: 4px;
+  font-size: 0.85rem;
+  font-weight: bold;
+}
+.high {
+  background: #fdd;
+  color: #900;
+}
+.check {
+  background: #ffe9b3;
+  color: #754c00;
+}
+.not-checked {
+  background: #e4e4e4;
+  color: #333;
+}
+.no-signal {
+  background: #d8f0d8;
+  color: #165c16;
+}
+.skipped {
+  background: #eee;
+  color: #555;
+}
+
+/* stack the cards on phones */
+@media (max-width: 600px) {
+  .card {
+    flex-direction: column;
+  }
+}

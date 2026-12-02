@@ -3,7 +3,7 @@ import socket                         # looks up the IP behind a domain name
 from urllib.parse import urljoin, urlparse   # tools for working with URLs
 
 import requests                       # downloads pages
-from flask import Flask, request, render_template_string
+from flask import Flask, request, render_template
 from bs4 import BeautifulSoup        # searches through HTML
 import io                              # treats downloaded bytes like a file
 import re                              # text pattern search
@@ -20,32 +20,11 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; ImageRiskChecker/0.1)"}
 
 load_dotenv() # read .env
 API_KEY = os.getenv("GOOGLE_API_KEY")
-VISION_LIMIT = 5
+VISION_LIMIT = 24
 
 MIN_SIDE = 200    # smaller images are treated as logos/icons
 STOCK_SITES = ("shutterstock.com", "gettyimages.com", "istockphoto.com", "alamy.com","dreamstime.com", "depositphotos.com", "stock.adobe.com", "123rf.com")
 ORDER = {"HIGH": 0, "CHECK": 1, "NOT CHECKED": 2, "NO SIGNAL": 3, "SKIPPED": 4}
-
-PAGE = """
-<!doctype html>
-<meta charset="utf-8">
-<title>Image Risk Checker</title>
-<h1>Image Risk Checker</h1>
-<form method="post">
-  <input name="url" type="url" placeholder="https://example.com" required>
-  <button>Scan</button>
-</form>
-<p>{{ message }}</p>
-{% for image in images %}
-  <p><img src="{{ image.url }}" width="150" alt=""><br>
-  <strong>{{ image.risk }}</strong>: {{ image.note }}<br>
-  {% for label, value in image.meta.items() %}{{ label }}: {{ value }}<br>{% endfor %}
-  {% for match in image.matches %}
-    Match: <a href="{{ match }}" rel="noreferrer">{{ match }}</a><br>
-  {% endfor %}
-  <a href="{{ image.url }}">Open image</a></p>
-{% endfor %}
-"""
 
 def is_public_url(url):
     """Return True only for http(s) addresses on the public internet."""
@@ -203,7 +182,7 @@ def index():
             images = scan_images(images[:30], final_url)   # first 30 images
         except (ValueError, requests.RequestException) as error:
             message = f"Could not fetch: {error}"
-    return render_template_string(PAGE, message=message, images=images)
+    return render_template("index.html", message=message, images=images)
 
 if __name__ == "__main__":
     app.run(debug=True)               # local development only

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Image Risk Checker</title>
+    <link
+      rel="stylesheet"
+      href="{{ url_for('static', filename='style.css') }}"
+    />
+  </head>
+  <body>
+    <h1>Image Risk Checker</h1>
+
+    <form method="post" id="scan-form">
+      <!-- value keeps the scanned address in the box -->
+      <input
+        name="url"
+        type="url"
+        placeholder="https://example.com"
+        value="{{ request.form.get('url', '') }}"
+        required
+      />
+      <button id="scan-button">Scan</button>
+    </form>
+    <p>{{ message }}</p>
+
+    {% if images %}
+    <!-- summary: count the images at each risk level -->
+    <p>
+      {% for level in ['HIGH', 'CHECK', 'NOT CHECKED', 'NO SIGNAL', 'SKIPPED']
+      %}
+      <span class="badge {{ level|lower|replace(' ', '-') }}">
+        {{ level }}: {{ images|selectattr('risk', 'equalto', level)|list|length
+        }}
+      </span>
+      {% endfor %}
+    </p>
+    {% endif %}
+
+    <!-- one card per image -->
+    {% for image in images %}
+    <article class="card">
+      <img src="{{ image.url }}" alt="" />
+      <div>
+        <span class="badge {{ image.risk|lower|replace(' ', '-') }}"
+          >{{ image.risk }}</span
+        >
+        <p>{{ image.note }}</p>
+        {% for label, value in image.meta.items() %}
+        <p>{{ label }}: {{ value }}</p>
+        {% endfor %} {% for match in image.matches %}
+        <p>Match: <a href="{{ match }}" rel="noreferrer">{{ match }}</a></p>
+        {% endfor %}
+        <a href="{{ image.url }}">Open image</a>
+      </div>
+    </article>
+    {% endfor %}
+
+    <script src="{{ url_for('static', filename='app.js') }}"></script>
+  </body>
+</html>
