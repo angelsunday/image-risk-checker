@@ -26,3 +26,6 @@ Separate template, styling and loading state.
 
 ## Step 9a
 Rate limit, daily Vision cap, debug off by default.
+
+## Step 9b
+Check the connected IP to stop DNS rebinding.

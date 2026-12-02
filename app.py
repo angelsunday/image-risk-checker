@@ -20,6 +20,10 @@ from datetime import date            # today's date, for the daily cap
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address   # identifies visitors by IP
 
+from requests.adapters import HTTPAdapter
+from urllib3.connection import HTTPConnection, HTTPSConnection
+from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+
 app = Flask(__name__)
 limiter = Limiter(get_remote_address, app=app)   # counts are kept in memory
 
@@ -64,13 +68,48 @@ def is_public_url(url):
     return all(ipaddress.ip_address(item[4][0].split("%")[0]).is_global
             for item in results)
 
+def check_peer(sock):
+    """Close the connection if it reached a non-public IP."""
+    ip = sock.getpeername()[0].split("%")[0]        # the IP we really connected to
+    if not ipaddress.ip_address(ip).is_global:
+        sock.close()
+        raise ValueError("That address is not allowed")
+    return sock
+
+# versions of urllib3's connections that run the check right after connecting
+class SafeHTTP(HTTPConnection):
+    def _new_conn(self):
+        return check_peer(super()._new_conn())
+
+class SafeHTTPS(HTTPSConnection):
+    def _new_conn(self):
+        return check_peer(super()._new_conn())
+
+class SafeHTTPPool(HTTPConnectionPool):
+    ConnectionCls = SafeHTTP
+
+class SafeHTTPSPool(HTTPSConnectionPool):
+    ConnectionCls = SafeHTTPS
+
+class SafeAdapter(HTTPAdapter):
+    """Makes requests use the safe connections above."""
+    def init_poolmanager(self, *args, **kwargs):
+        super().init_poolmanager(*args, **kwargs)
+        self.poolmanager.pool_classes_by_scheme = {"http": SafeHTTPPool,
+                                                "https": SafeHTTPSPool}
+
+web = requests.Session()
+web.trust_env = False                    # ignore system proxies, which would skip the check
+web.mount("http://", SafeAdapter())
+web.mount("https://", SafeAdapter())
+
 def fetch(url):
     """Download a page, checking the address at every redirect."""
     for _ in range(5):                # allow at most 5 requests in a redirect chain
         if not is_public_url(url):
             raise ValueError("That address is not allowed")
                 # send our headers with every request
-        with requests.get(url, headers=HEADERS, timeout=10,stream=True, allow_redirects=False) as response:
+        with web.get(url, headers=HEADERS, timeout=10,stream=True, allow_redirects=False) as response:
             if response.is_redirect:  # check the new address on the next loop
                 url = urljoin(url, response.headers["Location"])
                 continue
