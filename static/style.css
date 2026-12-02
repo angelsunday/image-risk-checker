@@ -178,3 +178,66 @@ footer {
   font-size: 0.85rem;
   margin-top: 2rem;
 }
+/* theme colours */
+:root {
+  --card: #fff;
+  --link: #2456b3;
+  --muted: #666;
+}
+[data-theme="dark"] {
+  --bg: #0f1117;
+  --card: #1a1e29;
+  --text: #e8eaf0;
+  --link: #8ab4ff;
+  --muted: #9aa0ae;
+  color-scheme: dark;
+}
+body {
+  transition:
+    background 0.3s,
+    color 0.3s;
+}
+a {
+  color: var(--link);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+footer {
+  color: var(--muted);
+}
+
+/* richer header */
+header {
+  position: relative;
+  padding: 4rem 1rem 3.5rem;
+  background: linear-gradient(135deg, #14213d, #3a2f6b);
+}
+header h1 {
+  font-size: clamp(1.8rem, 5vw, 3rem);
+  letter-spacing: -0.02em;
+}
+input {
+  box-shadow: 0 6px 20px rgb(0 0 0 / 25%);
+}
+#theme-toggle {
+  position: absolute;
+  top: 1rem;
+  right: 1rem;
+  padding: 0.5rem 0.7rem;
+  background: rgb(255 255 255 / 15%);
+}
+
+/* softer cards */
+.card {
+  background: var(--card);
+  border: 1px solid rgb(128 128 128 / 18%);
+}
+.card:hover {
+  box-shadow: 0 12px 28px rgb(0 0 0 / 18%);
+}
+.tile {
+  border: 1px solid rgb(0 0 0 / 6%);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 8%);
+}

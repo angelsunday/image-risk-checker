@@ -8,10 +8,27 @@
       rel="stylesheet"
       href="{{ url_for('static', filename='style.css') }}"
     />
+    <script>
+      // set the theme before the page is drawn, to avoid a flash of the wrong colours
+      let theme = matchMedia("(prefers-color-scheme: dark)").matches
+        ? "dark"
+        : "light";
+      try {
+        theme = localStorage.getItem("theme") || theme;
+      } catch (e) {}
+      document.documentElement.dataset.theme = theme;
+    </script>
   </head>
   <body>
     <!-- header with the search form -->
     <header>
+      <button
+        type="button"
+        id="theme-toggle"
+        aria-label="Switch dark or light mode"
+      >
+        🌓
+      </button>
       <h1>Image Risk Checker</h1>
       <p>Find images on a page that may need a licence check.</p>
       <form method="post" id="scan-form">
