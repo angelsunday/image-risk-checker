@@ -4,6 +4,7 @@ from urllib.parse import urljoin, urlparse   # tools for working with URLs
 
 import requests                       # downloads pages
 from flask import Flask, request, render_template_string
+from bs4 import BeautifulSoup        # searches through HTML
 
 app = Flask(__name__)
 MAX_BYTES = 5 * 1024 * 1024           # refuse pages bigger than 5 MB
@@ -20,6 +21,10 @@ PAGE = """
   <button>Scan</button>
 </form>
 <p>{{ message }}</p>
+{% for image in images %} <!-- reapeat for every image -->
+<p><img src="{{image}}" width="150" alt=""><br>
+<a href="{{image}}">{{image}}</a></p>
+{%endfor%}
 """
 
 def is_public_url(url):
@@ -51,19 +56,35 @@ def fetch(url):
                 data.extend(chunk)
                 if len(data) > MAX_BYTES:
                     raise ValueError("Page is too large")
-            return bytes(data)
+            return bytes(data), url
     raise ValueError("Too many redirects")
+
+def find_images(html, base_url):
+    """Return the unique image addresses found in the page."""
+    soup = BeautifulSoup(html, "html.parser")
+    images = []
+    for tag in soup.find_all("img"):
+        # lazy-loaded images keep the real address in data-src
+        src = tag.get("data-src") or tag.get("src")
+        if not src:
+            continue
+        full = urljoin(base_url, src.strip())      # turn /img/a.jpg into a full URL
+        # keep web addresses only, and skip duplicates
+        if full.startswith(("http://", "https://")) and full not in images:
+            images.append(full)
+    return images
 
 @app.route("/", methods=["GET", "POST"])
 def index():
-    message = ""
+    message, images = "", [] #empty on the first visit
     if request.method == "POST":      # the form was submitted
         try:
-            html = fetch(request.form.get("url", ""))
-            message = f"Downloaded {len(html)} bytes"
+            html, final_url = fetch(request.form.get("url", ""))
+            images = find_images(html, final_url)
+            message = f"Found {len(images)} images"
         except (ValueError, requests.RequestException) as error:
             message = f"Could not fetch: {error}"
-    return render_template_string(PAGE, message=message)
+    return render_template_string(PAGE, message=message, images=images)
 
 if __name__ == "__main__":
     app.run(debug=True)               # local development only

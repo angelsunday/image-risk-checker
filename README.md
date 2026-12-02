@@ -11,3 +11,6 @@ Flask page with a URL form.
 
 ## Step 3
 Fetch pages safely (block private addresses, limit size, send User-Agent).
+
+## Step 4
+List the images on a page.
