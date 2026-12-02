@@ -13,6 +13,8 @@ import base64                        # turns image bytes into text for sending
 import os                            # reads environment variables
 from dotenv import load_dotenv       # loads the .env file
 
+from concurrent.futures import ThreadPoolExecutor   # runs several tasks at once
+
 app = Flask(__name__)
 MAX_BYTES = 5 * 1024 * 1024           # refuse pages bigger than 5 MB
 # tell websites who is asking; some block the default "python-requests" name
@@ -21,6 +23,8 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; ImageRiskChecker/0.1)"}
 load_dotenv() # read .env
 API_KEY = os.getenv("GOOGLE_API_KEY")
 VISION_LIMIT = 24
+
+WORKERS = 6    # images handled at the same time (higher is harder on the scanned site)
 
 MIN_SIDE = 200    # smaller images are treated as logos/icons
 STOCK_SITES = ("shutterstock.com", "gettyimages.com", "istockphoto.com", "alamy.com","dreamstime.com", "depositphotos.com", "stock.adobe.com", "123rf.com")
@@ -127,24 +131,27 @@ def is_stock(url):
     host = urlparse(url).hostname or ""
     return any(host == site or host.endswith("." + site) for site in STOCK_SITES)
 
-def check_image(url, page_url, use_vision):
-    """Check one image and give it a risk level."""
-    row = {"url": url, "meta": {}, "matches": [], "searched": False,
-           "risk": "NOT CHECKED", "note": ""}
+def load_image(url):
+    """Download one image and read its size and metadata. data is None if unusable."""
+    row = {"url": url, "meta": {}, "matches": [], "risk": "NOT CHECKED", "note": ""}
     try:
         data, _ = fetch(url)
         width, height = Image.open(io.BytesIO(data)).size
-        if min(width, height) < MIN_SIDE:          # don't waste quota on icons
+        if min(width, height) < MIN_SIDE:          # icon or logo
             row.update(risk="SKIPPED", note=f"Small image ({width}x{height})")
-            return row
+            return row, None
         row["meta"] = read_metadata(data)
     except Exception:                              # broken image or SVG
         row["note"] = "Could not read"
-        return row
+        return row, None
+    return row, data
 
+def judge(row, data, page_url, use_vision):
+    """Optionally search the web, then give the image a risk level."""
+    if data is None:                               # already skipped or unreadable
+        return row
     searched_ok = False
     if use_vision and API_KEY:
-        row["searched"] = True                     # counts towards the limit
         try:
             row["matches"] = find_online(data, page_url)
             searched_ok = True
@@ -163,12 +170,16 @@ def check_image(url, page_url, use_vision):
     return row
 
 def scan_images(urls, page_url):
-    """Check all images, send only real photos to Google, sort by risk."""
-    rows, used = [], 0
-    for url in urls:
-        row = check_image(url, page_url, used < VISION_LIMIT)
-        used += row["searched"]                    # True adds 1, False adds 0
-        rows.append(row)
+    """Check images in parallel and sort them by risk."""
+    with ThreadPoolExecutor(WORKERS) as pool:
+        loaded = list(pool.map(load_image, urls))      # 1) download all
+        flags, used = [], 0
+        for _, data in loaded:                         # 2) pick the first real photos
+            use = data is not None and used < VISION_LIMIT
+            flags.append(use)
+            used += use
+        rows = list(pool.map(                          # 3) search and rate
+            lambda item, use: judge(*item, page_url, use), loaded, flags))
     return sorted(rows, key=lambda r: ORDER[r["risk"]])
 
 @app.route("/", methods=["GET", "POST"])
