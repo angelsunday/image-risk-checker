@@ -17,3 +17,6 @@ List the images on a page.
 
 ## Step 5
 Read EXIF, IPTC and XMP copyright metadata.
+
+## Step 7
+Risk levels, stock site detection, skip small images.

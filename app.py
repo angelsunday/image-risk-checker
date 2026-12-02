@@ -22,6 +22,10 @@ load_dotenv() # read .env
 API_KEY = os.getenv("GOOGLE_API_KEY")
 VISION_LIMIT = 5
 
+MIN_SIDE = 200    # smaller images are treated as logos/icons
+STOCK_SITES = ("shutterstock.com", "gettyimages.com", "istockphoto.com", "alamy.com","dreamstime.com", "depositphotos.com", "stock.adobe.com", "123rf.com")
+ORDER = {"HIGH": 0, "CHECK": 1, "NOT CHECKED": 2, "NO SIGNAL": 3, "SKIPPED": 4}
+
 PAGE = """
 <!doctype html>
 <meta charset="utf-8">
@@ -32,16 +36,15 @@ PAGE = """
   <button>Scan</button>
 </form>
 <p>{{ message }}</p>
-{% for image in images %} <!-- reapeat for every image -->
-<p><img src="{{image.url}}" width="150" alt=""><br>
-<strong>{{ image.status }}</strong><br>
-{% for label, value in image.meta.items() %}{{ label }}: {{ value }}<br>{% endfor%}
-  {{ image.note }}<br>
-  {% for match in image.matches %}  <!-- other sites showing this image -->
-    <a href="{{ match }}" rel="noreferrer">{{ match }}</a><br>
+{% for image in images %}
+  <p><img src="{{ image.url }}" width="150" alt=""><br>
+  <strong>{{ image.risk }}</strong>: {{ image.note }}<br>
+  {% for label, value in image.meta.items() %}{{ label }}: {{ value }}<br>{% endfor %}
+  {% for match in image.matches %}
+    Match: <a href="{{ match }}" rel="noreferrer">{{ match }}</a><br>
   {% endfor %}
-<a href="{{ image.url }}">{{ image.url }}</a></p>
-{%endfor%}
+  <a href="{{ image.url }}">Open image</a></p>
+{% endfor %}
 """
 
 def is_public_url(url):
@@ -140,23 +143,54 @@ def find_online(data, own_url):
             if (urlparse(p["url"]).hostname or "").removeprefix("www.") != own
             and p["url"].startswith(("http://", "https://"))]
 
+def is_stock(url):
+    """True if the address belongs to a known stock photo site."""
+    host = urlparse(url).hostname or ""
+    return any(host == site or host.endswith("." + site) for site in STOCK_SITES)
+
 def check_image(url, page_url, use_vision):
-    """Download one image, read its metadata and optionally search the web."""
-    meta, matches, note = {}, [], "Web search skipped"
+    """Check one image and give it a risk level."""
+    row = {"url": url, "meta": {}, "matches": [], "searched": False,
+           "risk": "NOT CHECKED", "note": ""}
     try:
         data, _ = fetch(url)
-        meta = read_metadata(data)
-        status = "Has ownership info: check it" if meta else "No metadata (not proof it's free)"
-    except Exception:                          # a broken image or SVG
-        return {"url": url, "meta": meta, "status": "Could not read",
-                "matches": matches, "note": note}
+        width, height = Image.open(io.BytesIO(data)).size
+        if min(width, height) < MIN_SIDE:          # don't waste quota on icons
+            row.update(risk="SKIPPED", note=f"Small image ({width}x{height})")
+            return row
+        row["meta"] = read_metadata(data)
+    except Exception:                              # broken image or SVG
+        row["note"] = "Could not read"
+        return row
+
+    searched_ok = False
     if use_vision and API_KEY:
+        row["searched"] = True                     # counts towards the limit
         try:
-            matches = find_online(data, page_url)
-            note = f"Found on {len(matches)} pages on other sites"
+            row["matches"] = find_online(data, page_url)
+            searched_ok = True
+            row["note"] = f"Found on {len(row['matches'])} pages on other sites"
         except (requests.RequestException, ValueError) as error:
-            note = f"Web search failed: {error}"
-    return {"url": url, "meta": meta, "status": status, "matches": matches, "note": note}
+            row["note"] = f"Web search failed: {error}"
+    else:
+        row["note"] = "Web search skipped"
+
+    if any(is_stock(m) for m in row["matches"]):
+        row["risk"] = "HIGH"
+    elif row["meta"] or row["matches"]:
+        row["risk"] = "CHECK"
+    elif searched_ok:
+        row["risk"] = "NO SIGNAL"
+    return row
+
+def scan_images(urls, page_url):
+    """Check all images, send only real photos to Google, sort by risk."""
+    rows, used = [], 0
+    for url in urls:
+        row = check_image(url, page_url, used < VISION_LIMIT)
+        used += row["searched"]                    # True adds 1, False adds 0
+        rows.append(row)
+    return sorted(rows, key=lambda r: ORDER[r["risk"]])
 
 @app.route("/", methods=["GET", "POST"])
 def index():
@@ -166,8 +200,7 @@ def index():
             html, final_url = fetch(request.form.get("url", ""))
             images = find_images(html, final_url)
             message = f"Found {len(images)} images"
-            images = [check_image(u, final_url, i < VISION_LIMIT)
-                      for i, u in enumerate(images[:30])]
+            images = scan_images(images[:30], final_url)   # first 30 images
         except (ValueError, requests.RequestException) as error:
             message = f"Could not fetch: {error}"
     return render_template_string(PAGE, message=message, images=images)
