@@ -9,10 +9,18 @@ import io                              # treats downloaded bytes like a file
 import re                              # text pattern search
 from PIL import Image, IptcImagePlugin # opens images and reads IPTC
 
+import base64                        # turns image bytes into text for sending
+import os                            # reads environment variables
+from dotenv import load_dotenv       # loads the .env file
+
 app = Flask(__name__)
 MAX_BYTES = 5 * 1024 * 1024           # refuse pages bigger than 5 MB
 # tell websites who is asking; some block the default "python-requests" name
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; ImageRiskChecker/0.1)"}
+
+load_dotenv() # read .env
+API_KEY = os.getenv("GOOGLE_API_KEY")
+VISION_LIMIT = 5
 
 PAGE = """
 <!doctype html>
@@ -28,6 +36,10 @@ PAGE = """
 <p><img src="{{image.url}}" width="150" alt=""><br>
 <strong>{{ image.status }}</strong><br>
 {% for label, value in image.meta.items() %}{{ label }}: {{ value }}<br>{% endfor%}
+  {{ image.note }}<br>
+  {% for match in image.matches %}  <!-- other sites showing this image -->
+    <a href="{{ match }}" rel="noreferrer">{{ match }}</a><br>
+  {% endfor %}
 <a href="{{ image.url }}">{{ image.url }}</a></p>
 {%endfor%}
 """
@@ -108,15 +120,43 @@ def read_metadata(data):
             found.setdefault(label, match.group(1).strip())
     return found
 
-def check_image(url):
-    """Download one image and describe what was found."""
+def find_online(data, own_url):
+    """Ask Google Vision which pages on OTHER sites show this image."""
+    body = {"requests": [{
+        "image": {"content": base64.b64encode(data).decode()},
+        "features": [{"type": "WEB_DETECTION", "maxResults": 10}],
+    }]}
+    response = requests.post("https://vision.googleapis.com/v1/images:annotate",
+                             headers={"X-goog-api-key": API_KEY},   # keeps key out of URLs
+                             json=body, timeout=20)
+    response.raise_for_status()
+    result = response.json()["responses"][0]
+    if "error" in result:                      # Google can report errors per image
+        raise ValueError(result["error"].get("message", "Vision error"))
+    pages = result.get("webDetection", {}).get("pagesWithMatchingImages", [])
+    own = urlparse(own_url).hostname.removeprefix("www.")
+    # keep only pages that are not on the scanned site
+    return [p["url"] for p in pages
+            if (urlparse(p["url"]).hostname or "").removeprefix("www.") != own
+            and p["url"].startswith(("http://", "https://"))]
+
+def check_image(url, page_url, use_vision):
+    """Download one image, read its metadata and optionally search the web."""
+    meta, matches, note = {}, [], "Web search skipped"
     try:
-        data, _ = fetch(url)               # same safety checks as for pages
+        data, _ = fetch(url)
         meta = read_metadata(data)
         status = "Has ownership info: check it" if meta else "No metadata (not proof it's free)"
-    except Exception:                      # one bad image or SVG must not stop the scan
-        meta, status = {}, "Could not read"
-    return {"url": url, "meta": meta, "status": status}
+    except Exception:                          # a broken image or SVG
+        return {"url": url, "meta": meta, "status": "Could not read",
+                "matches": matches, "note": note}
+    if use_vision and API_KEY:
+        try:
+            matches = find_online(data, page_url)
+            note = f"Found on {len(matches)} pages on other sites"
+        except (requests.RequestException, ValueError) as error:
+            note = f"Web search failed: {error}"
+    return {"url": url, "meta": meta, "status": status, "matches": matches, "note": note}
 
 @app.route("/", methods=["GET", "POST"])
 def index():
@@ -126,7 +166,8 @@ def index():
             html, final_url = fetch(request.form.get("url", ""))
             images = find_images(html, final_url)
             message = f"Found {len(images)} images"
-            images = [check_image(u) for u in images[:30]] #check the first 30 images only
+            images = [check_image(u, final_url, i < VISION_LIMIT)
+                      for i, u in enumerate(images[:30])]
         except (ValueError, requests.RequestException) as error:
             message = f"Could not fetch: {error}"
     return render_template_string(PAGE, message=message, images=images)
