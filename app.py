@@ -329,6 +329,39 @@ def scan_images(urls, page_url):
 
 REPORTS = {}    # recent scan results, kept in memory (lost on restart)
 
+def scan_with_history(urls, page_url):
+    """Reuse saved results, and only check images not finished before."""
+    parts = urlparse(page_url)
+    site = f"{parts.scheme}://{parts.netloc}"        # same key as the site scan
+    db = sqlite3.connect("scans.db")
+    try:
+        db.execute("CREATE TABLE IF NOT EXISTS images "
+                "(site TEXT, key TEXT, result TEXT, finished INTEGER, PRIMARY KEY (site, key))")
+        saved = dict(db.execute(
+            "SELECT key, result FROM images WHERE site = ? AND finished = 1", (site,)))
+        old, new = [], {}
+        for url in urls:
+            key = original_name(url)                 # resized copies count once
+            if key in saved:
+                row = json.loads(saved.pop(key))     # pop: list each image only once
+                row.update(url=url, found_on=page_url)
+                row["note"] += " (saved result)"
+                old.append(row)
+                new.pop(key, None)
+            elif not any(original_name(r["url"]) == key for r in old):
+                new.setdefault(key, url)
+
+        rows = scan_images(list(new.values()), page_url)   # check only the new ones
+        for row in rows:
+            row["found_on"] = page_url
+            finished = row["risk"] == "SKIPPED" or row["note"].startswith("Found on")
+            db.execute("INSERT OR REPLACE INTO images VALUES (?, ?, ?, ?)",
+                    (site, original_name(row["url"]), json.dumps(row), finished))
+        db.commit()
+    finally:
+        db.close()
+    return sorted(old + rows, key=lambda r: ORDER[r["risk"]])
+
 def save_report(page_url, rows):
     """Remember a scan so it can be downloaded, and return its ID."""
     report_id = uuid.uuid4().hex
@@ -370,28 +403,19 @@ def print_report(report_id):
 @app.route("/", methods=["GET", "POST"])
 @limiter.limit("5 per minute; 30 per day", methods=["POST"])
 def index():
+    """Home page and single-page scan. Whole-site scans use /site-scan."""
     message, images, report_id = "", [], None
     if request.method == "POST":
         try:
-            url = request.form.get("url", "")
-            if request.form.get("whole_site"):            # checkbox ticked
-                read, found = collect_site_images(url)
-                images = scan_images(list(found)[:MAX_SITE_IMAGES], url)
-                for row in images:
-                    row["found_on"] = found[row["url"]]   # remember the page
-                message = f"Read {read} pages, checked {len(images)} images"
-                if len(found) >= MAX_SITE_IMAGES or read >= MAX_PAGES:
-                    message += " (limit reached: the site may not be fully checked)"
-            else:                                         # single page
-                body, url = fetch(url)
-                all_images = find_images(body, url)
-                images = scan_images(all_images[:30], url)
-                message = f"Found {len(all_images)} images, checked {len(images)}"
-            report_id = save_report(url, images)          # for CSV and PDF
+            body, url = fetch(request.form.get("url", ""))      # download the page
+            all_images = find_images(body, url)
+            images = scan_with_history(all_images[:30], url)    # reuse saved results
+            message = f"Found {len(all_images)} images, showing {len(images)}"
+            report_id = save_report(url, images)                # for CSV and PDF
         except (ValueError, requests.RequestException) as error:
             message = f"Could not fetch: {error}"
     return render_template("index.html", message=message, images=images,
-                        report_id=report_id)
+                           report_id=report_id)
 
 @app.errorhandler(429)               # 429 means "too many requests"
 def too_many(error):
