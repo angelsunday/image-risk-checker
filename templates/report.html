@@ -3,82 +3,193 @@
   <head>
     <meta charset="utf-8" />
     <title>Image report {{ report.date }}</title>
-    <!-- becomes the suggested file name -->
+    <!-- suggested PDF file name -->
     <style>
+      @page {
+        size: A4;
+        margin: 14mm;
+      }
+      /* keep background colours when printing */
+      * {
+        box-sizing: border-box;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
       body {
         font-family: system-ui, sans-serif;
-        max-width: 800px;
+        max-width: 780px;
         margin: 2rem auto;
         padding: 0 1rem;
-        color: #222;
+        color: #1f2430;
+        font-size: 13px;
         overflow-wrap: anywhere;
       }
-      table {
-        width: 100%;
-        border-collapse: collapse;
-        table-layout: fixed;
-        font-size: 0.8rem;
+      a {
+        color: #2456b3;
+        text-decoration: none;
       }
-      th,
-      td {
-        border: 1px solid #ccc;
-        padding: 0.5rem;
-        text-align: left;
-        vertical-align: top;
+
+      header {
+        background: linear-gradient(135deg, #14213d, #3a2f6b);
+        color: #fff;
+        padding: 24px;
+        border-radius: 12px;
+        border-bottom: 5px solid #fca311;
       }
-      td img {
-        width: 100%;
+      header h1 {
+        margin: 0 0 8px;
+        font-size: 24px;
       }
-      tr {
+      header a {
+        color: #fff;
+      }
+
+      .summary {
+        display: flex;
+        gap: 8px;
+        margin: 16px 0;
+      }
+      .tile {
+        flex: 1;
+        padding: 10px;
+        border-radius: 8px;
+        text-align: center;
+        font-size: 10px;
+        font-weight: bold;
+      }
+      .tile strong {
+        display: block;
+        font-size: 22px;
+      }
+
+      .card {
+        display: flex;
+        gap: 14px;
+        border: 1px solid #dde0e8;
+        border-radius: 10px;
+        padding: 12px;
+        margin-bottom: 10px;
         break-inside: avoid;
-      } /* don't split a row across pages */
+      } /* no split cards */
+      .card img {
+        width: 170px;
+        height: 115px;
+        object-fit: cover;
+        border-radius: 6px;
+        flex: none;
+      }
+      .card div {
+        min-width: 0;
+      }
+      .card p {
+        margin: 6px 0;
+      }
+      .badge {
+        display: inline-block;
+        padding: 3px 10px;
+        border-radius: 99px;
+        font-size: 10px;
+        font-weight: bold;
+      }
+      .small {
+        font-size: 10px;
+      }
+
+      .high {
+        background: #ffe0e0;
+        color: #9b0000;
+      }
+      .check {
+        background: #ffedc2;
+        color: #7a4d00;
+      }
+      .not-checked {
+        background: #e2e4ea;
+        color: #333;
+      }
+      .no-signal {
+        background: #d9f2dc;
+        color: #14591d;
+      }
+      .cleared {
+        background: #d6e8ff;
+        color: #0b4a8f;
+      }
+
+      button {
+        padding: 10px 20px;
+        margin-bottom: 16px;
+        border: 0;
+        border-radius: 8px;
+        background: #fca311;
+        font-weight: bold;
+        cursor: pointer;
+      }
+      footer {
+        margin-top: 18px;
+        color: #666;
+        font-size: 10px;
+        text-align: center;
+      }
       @media print {
         button {
           display: none;
-        } /* hide the button in the PDF */
+        }
         body {
           margin: 0;
           padding: 0;
+          max-width: none;
         }
       }
     </style>
   </head>
   <body>
     <button onclick="window.print()">Save as PDF</button>
-    <h1>Image Copyright Risk Report</h1>
-    <p>
-      Page: {{ report.page }}<br />Date: {{ report.date.strftime('%d/%m/%Y')
-      }}<br />
-      Images listed: {{ report.rows|length }}
-    </p>
-    <p>
-      <small
-        >These results are warning signs, not legal proof. No signal does not
-        mean an image is free to use.</small
-      >
-    </p>
 
-    <table>
-      <tr>
-        <th style="width: 25%">Image</th>
-        <th style="width: 18%">Result</th>
-        <th>Details</th>
-      </tr>
-      {% for row in report.rows if row.risk != 'SKIPPED' %}
-      <!-- leave out icons -->
-      <tr>
-        <td><img src="{{ row.url }}" alt="" /></td>
-        <td><b>{{ row.risk }}</b></td>
-        <td>
-          <a href="{{ row.url }}">{{ row.url }}</a><br />{{ row.note }}<br />
-          {% for label, value in row.meta.items() %}{{ label }}: {{ value }}<br />{%
-          endfor %} {% for match in row.matches[:5] %}
-          <!-- first 5 matches; the CSV has all -->
-          Match: <a href="{{ match.url }}">{{ match.url }}</a><br />
-          {% endfor %}
-        </td>
-      </tr>
+    <header>
+      <h1>Image Copyright Risk Report</h1>
+      <a href="{{ report.page }}">{{ report.page }}</a><br />
+      {{ report.date.strftime('%d/%m/%Y') }}
+    </header>
+
+    <!-- how many images got each result -->
+    <div class="summary">
+      {% for level in ['HIGH', 'CHECK', 'NOT CHECKED', 'NO SIGNAL', 'CLEARED']
+      %}
+      <div class="tile {{ level|lower|replace(' ', '-') }}">
+        <strong
+          >{{ report.rows|selectattr('risk', 'equalto', level)|list|length
+          }}</strong
+        >{{ level }}
+      </div>
       {% endfor %}
-    </table>
+    </div>
+
+    <!-- one card per image; small icons are left out -->
+    {% for row in report.rows if row.risk != 'SKIPPED' %}
+    <section class="card">
+      <img src="{{ row.url }}" alt="" />
+      <div>
+        <span class="badge {{ row.risk|lower|replace(' ', '-') }}"
+          >{{ row.risk }}</span
+        >
+        <p>{{ row.note }}</p>
+        {% for label, value in row.meta.items() %}
+        <p><b>{{ label }}:</b> {{ value }}</p>
+        {% endfor %} {% for match in row.matches[:3] %}
+        <!-- first 3; the CSV lists all -->
+        <p class="small">
+          Match: <a href="{{ match.url }}">{{ match.url }}</a>
+        </p>
+        {% endfor %}
+        <p class="small"><a href="{{ row.url }}">Open original image</a></p>
+      </div>
+    </section>
+    {% endfor %}
+
+    <footer>
+      These results are warning signs, not legal proof. No signal does not mean
+      an image is free to use.
+    </footer>
   </body>
 </html>
