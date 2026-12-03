@@ -33,11 +33,11 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; ImageRiskChecker/0.1)"}
 
 load_dotenv() # read .env
 API_KEY = os.getenv("GOOGLE_API_KEY")
-VISION_LIMIT = 24
+VISION_LIMIT = 30
 
 WORKERS = 6    # images handled at the same time (higher is harder on the scanned site)
 
-DAILY_VISION_CAP = 30                          # Google searches per day, all visitors
+DAILY_VISION_CAP = 100                         # Google searches per day, all visitors
 usage = {"day": date.today(), "count": 0}      # resets if the app restarts
 usage_lock = threading.Lock()
 
@@ -185,7 +185,10 @@ def find_online(data, own_url):
     for page in pages:
         host = (urlparse(page["url"]).hostname or "").removeprefix("www.")
         if host == own or not page["url"].startswith(("http://", "https://")):
-            continue                                  # skip our own site and odd links
+            continue  
+                # skip video and music platforms, where matches are hard to verify
+        if host.endswith(("youtube.com", "dailymotion.com", "spotify.com")):
+            continue                                # skip our own site and odd links
         full = page.get("fullMatchingImages", [])     # same whole image
         partial = page.get("partialMatchingImages", [])   # cropped or edited
         found = full or partial
@@ -227,8 +230,12 @@ def judge(row, data, page_url, use_vision):
             row["note"] = f"Found on {len(row['matches'])} pages on other sites"
         except (requests.RequestException, ValueError) as error:
             row["note"] = f"Web search failed: {error}"
+    elif not API_KEY:
+        row["note"] = "Web search skipped: no API key"
+    elif not use_vision:
+        row["note"] = "Web search skipped: per-scan limit"
     else:
-        row["note"] = "Web search skipped"
+        row["note"] = "Web search skipped: daily cap reached"
 
     if any(is_stock(m["url"]) for m in row["matches"]):
         row["risk"] = "HIGH"
