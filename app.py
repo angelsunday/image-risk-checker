@@ -34,7 +34,7 @@ import sqlite3                         # the small database file
 import time                            # pauses between pages
 from flask import jsonify              # sends progress to the browser
 from flask import redirect, url_for     # send the browser to another page
-
+from urllib.robotparser import RobotFileParser   # reads a site's robots.txt rules
 app = Flask(__name__)
 limiter = Limiter(get_remote_address, app=app)   # counts are kept in memory
 
@@ -430,13 +430,47 @@ def original_name(url):
     """WordPress copies such as photo-300x200.jpg count as one image."""
     return re.sub(r"-\d+x\d+(?=\.\w+$)", "", url)
 
+def crawl_pages(site, limit=300):
+    """No sitemap: find pages by following links, starting at the home page."""
+    rules = RobotFileParser()
+    try:
+        rules.parse(fetch(site + "/robots.txt")[0].decode("utf-8", "ignore").splitlines())
+    except (ValueError, requests.RequestException):
+        rules.parse([])                              # no robots.txt: no restrictions
+    home = urlparse(site)
+    queue, seen, pages = [site + "/"], {site + "/"}, []
+    while queue and len(pages) < limit:
+        url = queue.pop(0)
+        try:
+            body, final_url = fetch(url)
+        except (ValueError, requests.RequestException):
+            continue
+        if host_of(final_url) != host_of(site):      # redirected to another site
+            continue
+        pages.append(url)
+        JOB.update(text=f"No sitemap: following links, {len(pages)} pages found", total=0)
+        for a in BeautifulSoup(body, "html.parser").find_all("a", href=True):
+            parts = urlparse(urljoin(final_url, a["href"].strip()))
+            if parts.scheme not in ("http", "https") or host_of(parts.geturl()) != host_of(site):
+                continue                             # external, mailto:, tel: etc.
+            # drop ?query and #section so a page is visited only once
+            link = parts._replace(scheme=home.scheme, netloc=home.netloc,
+                                query="", fragment="").geturl()
+            if re.search(r"\.(jpe?g|png|gif|webp|svg|pdf|zip|docx?|mp4|mp3)$", link, re.I):
+                continue                             # files, not pages
+            if link not in seen and rules.can_fetch("ImageRiskChecker", link):
+                seen.add(link)
+                queue.append(link)
+        time.sleep(0.5)                              # be gentle on the site
+    return pages
+
 def run_site_scan(site):
     """Read all pages, check all images, save progress in scans.db."""
     db = None
     try:
-        pages = sitemap_pages(site)
+        pages = sitemap_pages(site) or crawl_pages(site) #fall back to crawling if no sitemap
         if not pages:
-            raise ValueError("No readable sitemap found")
+            raise ValueError("Could not read any pages")
         images = {}
         for number, page in enumerate(pages, 1):          # part 1: read pages
             JOB.update(text="Reading pages", done=number, total=len(pages))
