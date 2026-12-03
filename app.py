@@ -52,7 +52,7 @@ def take_vision_unit():
         return True
 
 MIN_SIDE = 200    # smaller images are treated as logos/icons
-STOCK_SITES = ("shutterstock.com", "gettyimages.com", "istockphoto.com", "alamy.com","dreamstime.com", "depositphotos.com", "stock.adobe.com", "123rf.com")
+STOCK_SITES = ("shutterstock.com", "gettyimages.com", "istockphoto.com", "alamy.com","dreamstime.com", "depositphotos.com", "stock.adobe.com", "123rf.com", "magnific.com", "freepik.com", "envato.com", "canstockphoto.com", "fotolia.com", "bigstockphoto.com", "photodune.net", "crestock.com", "clipart.com", "123rf.com", "vectorstock.com")
 ORDER = {"HIGH": 0, "CHECK": 1, "NOT CHECKED": 2, "NO SIGNAL": 3, "SKIPPED": 4}
 
 def is_public_url(url):
@@ -181,10 +181,19 @@ def find_online(data, own_url):
         raise ValueError(result["error"].get("message", "Vision error"))
     pages = result.get("webDetection", {}).get("pagesWithMatchingImages", [])
     own = urlparse(own_url).hostname.removeprefix("www.")
-    # keep only pages that are not on the scanned site
-    return [p["url"] for p in pages
-            if (urlparse(p["url"]).hostname or "").removeprefix("www.") != own
-            and p["url"].startswith(("http://", "https://"))]
+    matches = []
+    for page in pages:
+        host = (urlparse(page["url"]).hostname or "").removeprefix("www.")
+        if host == own or not page["url"].startswith(("http://", "https://")):
+            continue                                  # skip our own site and odd links
+        full = page.get("fullMatchingImages", [])     # same whole image
+        partial = page.get("partialMatchingImages", [])   # cropped or edited
+        found = full or partial
+        if not found:                                 # no image to prove the match
+            continue
+        matches.append({"url": page["url"], "image": found[0]["url"],
+                        "kind": "Full" if full else "Partial"})
+    return sorted(matches, key=lambda m: m["kind"])   # "Full" comes first
 
 def is_stock(url):
     """True if the address belongs to a known stock photo site."""
@@ -221,7 +230,7 @@ def judge(row, data, page_url, use_vision):
     else:
         row["note"] = "Web search skipped"
 
-    if any(is_stock(m) for m in row["matches"]):
+    if any(is_stock(m["url"]) for m in row["matches"]):
         row["risk"] = "HIGH"
     elif row["meta"] or row["matches"]:
         row["risk"] = "CHECK"

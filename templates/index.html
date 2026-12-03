@@ -80,9 +80,17 @@
               <!-- click to open the list -->
               <summary>Show {{ image.matches|length }} matches</summary>
               {% for match in image.matches %}
-              <a href="{{ match }}" target="_blank" rel="noreferrer"
-                >{{ match }}</a
-              >
+              <a href="{{ match.url }}" target="_blank" rel="noreferrer">
+                <!-- the picture Google matched, so you can compare -->
+                <img
+                  src="{{ match.image }}"
+                  alt=""
+                  width="80"
+                  referrerpolicy="no-referrer"
+                  style="width: 80px; height: auto"
+                />
+                {{ match.kind }} match: {{ match.url }}
+              </a>
               {% endfor %}
             </details>
             {% endif %}
