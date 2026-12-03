@@ -50,8 +50,8 @@
       {% endif %} {% if images %}
       <!-- one summary tile per risk level -->
       <section class="summary">
-        {% for level in ['HIGH', 'CHECK', 'NOT CHECKED', 'NO SIGNAL', 'SKIPPED']
-        %}
+        {% for level in ['HIGH', 'CHECK', 'NOT CHECKED', 'NO SIGNAL', 'CLEARED',
+        'SKIPPED'] %}
         <div class="tile {{ level|lower|replace(' ', '-') }}">
           <strong
             >{{ images|selectattr('risk', 'equalto', level)|list|length

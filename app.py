@@ -53,7 +53,8 @@ def take_vision_unit():
 
 MIN_SIDE = 200    # smaller images are treated as logos/icons
 STOCK_SITES = ("shutterstock.com", "gettyimages.com", "istockphoto.com", "alamy.com","dreamstime.com", "depositphotos.com", "stock.adobe.com", "123rf.com", "magnific.com", "freepik.com", "envato.com", "canstockphoto.com", "fotolia.com", "bigstockphoto.com", "photodune.net", "crestock.com", "clipart.com", "123rf.com", "vectorstock.com")
-ORDER = {"HIGH": 0, "CHECK": 1, "NOT CHECKED": 2, "NO SIGNAL": 3, "SKIPPED": 4}
+APPROVED = ("sh.ev.art",)   # photographers we have permission from (lowercase)
+ORDER = {"HIGH": 0, "CHECK": 1, "NOT CHECKED": 2, "NO SIGNAL": 3, "CLEARED":4, "SKIPPED": 5}
 
 def is_public_url(url):
     """Return True only for http(s) addresses on the public internet."""
@@ -239,6 +240,8 @@ def judge(row, data, page_url, use_vision):
 
     if any(is_stock(m["url"]) for m in row["matches"]):
         row["risk"] = "HIGH"
+    elif any(name in value.lower() for value in row["meta"].values() for name in APPROVED):  # metadata names an approved photographer
+        row["risk"] = "CLEARED"
     elif row["meta"] or row["matches"]:
         row["risk"] = "CHECK"
     elif searched_ok:
