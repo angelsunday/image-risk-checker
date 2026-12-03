@@ -24,6 +24,10 @@ from requests.adapters import HTTPAdapter
 from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 
+import csv                             # writes spreadsheet-friendly files
+import uuid                            # makes random, hard-to-guess report IDs
+from flask import Response, abort      # send a file, or a "not found" error
+
 app = Flask(__name__)
 limiter = Limiter(get_remote_address, app=app)   # counts are kept in memory
 
@@ -110,7 +114,7 @@ def fetch(url):
         if not is_public_url(url):
             raise ValueError("That address is not allowed")
                 # send our headers with every request
-        with web.get(url, headers=HEADERS, timeout=10,stream=True, allow_redirects=False) as response:
+        with web.get(url, headers=HEADERS, timeout=(10,30),stream=True, allow_redirects=False) as response:
             if response.is_redirect:  # check the new address on the next loop
                 url = urljoin(url, response.headers["Location"])
                 continue
@@ -261,19 +265,53 @@ def scan_images(urls, page_url):
             lambda item, use: judge(*item, page_url, use), loaded, flags))
     return sorted(rows, key=lambda r: ORDER[r["risk"]])
 
+REPORTS = {}    # recent scan results, kept in memory (lost on restart)
+
+def save_report(page_url, rows):
+    """Remember a scan so it can be downloaded, and return its ID."""
+    report_id = uuid.uuid4().hex
+    REPORTS[report_id] = {"page": page_url, "date": date.today(), "rows": rows}
+    if len(REPORTS) > 20:                      # keep only the 20 newest
+        REPORTS.pop(next(iter(REPORTS)))
+    return report_id
+
+def safe_cell(value):
+    """Stop spreadsheet programs from running text from a website as a formula."""
+    text = str(value)
+    return "'" + text if text.startswith(("=", "+", "-", "@", "\t", "\r")) else text
+
+@app.route("/report/<report_id>.csv")
+def csv_report(report_id):
+    report = REPORTS.get(report_id)
+    if not report:
+        abort(404)                             # unknown or expired report
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["Scanned page", "Date", "Risk", "Image", "Note", "Ownership info", "Matches"])
+    for row in report["rows"]:
+        meta = "; ".join(f"{k}: {v}" for k, v in row["meta"].items())
+        matches = " | ".join(m["url"] for m in row["matches"])
+        writer.writerow([safe_cell(v) for v in (report["page"], report["date"], row["risk"],
+                        row["url"], row["note"], meta, matches)])
+    # the first character (BOM) makes Excel show Greek text correctly
+    return Response("\ufeff" + out.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=image-report.csv"})
+
 @app.route("/", methods=["GET", "POST"])
 @limiter.limit("5 per minute; 30 per day", methods=["POST"])   # per visitor
 def index():
     message, images = "", [] #empty on the first visit
+    report_id = None                   # set only after a successful scan
     if request.method == "POST":      # the form was submitted
         try:
             html, final_url = fetch(request.form.get("url", ""))
             images = find_images(html, final_url)
             message = f"Found {len(images)} images"
             images = scan_images(images[:30], final_url)   # first 30 images
+            report_id = save_report(final_url, images)
         except (ValueError, requests.RequestException) as error:
             message = f"Could not fetch: {error}"
-    return render_template("index.html", message=message, images=images)
+    return render_template("index.html", message=message, images=images, report_id=report_id)
 
 @app.errorhandler(429)               # 429 means "too many requests"
 def too_many(error):

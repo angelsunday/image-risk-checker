@@ -61,6 +61,12 @@
         </div>
         {% endfor %}
       </section>
+      {% endif %} {% if report_id %}
+      <p class="message">
+        <a href="{{ url_for('csv_report', report_id=report_id) }}"
+          >⬇ Download CSV report</a
+        >
+      </p>
       {% endif %}
 
       <!-- grid of image cards -->
