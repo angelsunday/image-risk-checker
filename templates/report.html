@@ -174,7 +174,9 @@
           >{{ row.risk }}</span
         >
         <p>{{ row.note }}</p>
-        {% for label, value in row.meta.items() %}
+        {% if row.found_on %}
+        <p class="small">Found on: {{ row.found_on }}</p>
+        {% endif %} {% for label, value in row.meta.items() %}
         <p><b>{{ label }}:</b> {{ value }}</p>
         {% endfor %} {% for match in row.matches[:3] %}
         <!-- first 3; the CSV lists all -->

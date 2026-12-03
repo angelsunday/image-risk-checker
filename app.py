@@ -27,6 +27,7 @@ from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 import csv                             # writes spreadsheet-friendly files
 import uuid                            # makes random, hard-to-guess report IDs
 from flask import Response, abort      # send a file, or a "not found" error
+from html import unescape              # turns &amp; back into &
 
 app = Flask(__name__)
 limiter = Limiter(get_remote_address, app=app)   # counts are kept in memory
@@ -40,6 +41,9 @@ API_KEY = os.getenv("GOOGLE_API_KEY")
 VISION_LIMIT = 30
 
 WORKERS = 6    # images handled at the same time (higher is harder on the scanned site)
+MAX_PAGES = 20            # pages read from the sitemap (web page scan)
+MAX_SITEMAPS = 10         # sitemap files opened
+MAX_SITE_IMAGES = 100     # images checked (web page scan)
 
 DAILY_VISION_CAP = 100                         # Google searches per day, all visitors
 usage = {"day": date.today(), "count": 0}      # resets if the app restarts
@@ -141,6 +145,59 @@ def find_images(html, base_url):
         if full.startswith(("http://", "https://")) and full not in images:
             images.append(full)
     return images
+
+def host_of(url):
+    """Domain name without "www."."""
+    return (urlparse(url).hostname or "").removeprefix("www.")
+
+def sitemap_pages(site_url):
+    """Return page addresses listed in the site's sitemap."""
+    queue = []
+    try:                                  # robots.txt often names the sitemap
+        robots = fetch(urljoin(site_url, "/robots.txt"))[0].decode("utf-8", "ignore")
+        queue = re.findall(r"(?im)^sitemap:\s*(\S+)", robots)
+    except (ValueError, requests.RequestException):
+        pass
+    # otherwise try the usual locations
+    queue = queue or [urljoin(site_url, path) for path in
+                    ("/sitemap.xml", "/sitemap_index.xml", "/wp-sitemap.xml")]
+    pages, seen = [], set()
+    while queue and len(seen) < MAX_SITEMAPS and len(pages) < MAX_PAGES:
+        url = queue.pop(0)
+        if url in seen:
+            continue
+        seen.add(url)
+        try:
+            text = fetch(url)[0].decode("utf-8", "ignore")
+        except (ValueError, requests.RequestException):
+            continue
+        links = [unescape(x.replace("<![CDATA[", "").replace("]]>", "").strip())
+                for x in re.findall(r"<loc>(.*?)</loc>", text, re.S)]
+        if "<sitemapindex" in text:       # a list of more sitemaps
+            queue.extend(links)
+        else:                             # a list of pages on the same site
+            for link in links:
+                if host_of(link) == host_of(site_url) and link not in pages:
+                    pages.append(link)
+    return pages[:MAX_PAGES]
+
+def collect_site_images(site_url):
+    """Return (pages read, {image address: first page it was found on})."""
+    pages = sitemap_pages(site_url)
+    if not pages:
+        raise ValueError("No readable sitemap found")
+    found, read = {}, 0
+    for page in pages:
+        try:
+            body, final_url = fetch(page)
+        except (ValueError, requests.RequestException):
+            continue                      # skip pages that fail
+        read += 1
+        for image in find_images(body, final_url):
+            found.setdefault(image, page) # each address only once
+        if len(found) >= MAX_SITE_IMAGES:
+            break
+    return read, found
 
 def read_metadata(data):
     """Return any author/copyright fields stored inside an image."""
@@ -306,20 +363,30 @@ def print_report(report_id):
     return render_template("report.html", report=report)
 
 @app.route("/", methods=["GET", "POST"])
-@limiter.limit("5 per minute; 30 per day", methods=["POST"])   # per visitor
+@limiter.limit("5 per minute; 30 per day", methods=["POST"])
 def index():
-    message, images = "", [] #empty on the first visit
-    report_id = None                   # set only after a successful scan
-    if request.method == "POST":      # the form was submitted
+    message, images, report_id = "", [], None
+    if request.method == "POST":
         try:
-            html, final_url = fetch(request.form.get("url", ""))
-            images = find_images(html, final_url)
-            message = f"Found {len(images)} images"
-            images = scan_images(images[:30], final_url)   # first 30 images
-            report_id = save_report(final_url, images)
+            url = request.form.get("url", "")
+            if request.form.get("whole_site"):            # checkbox ticked
+                read, found = collect_site_images(url)
+                images = scan_images(list(found)[:MAX_SITE_IMAGES], url)
+                for row in images:
+                    row["found_on"] = found[row["url"]]   # remember the page
+                message = f"Read {read} pages, checked {len(images)} images"
+                if len(found) >= MAX_SITE_IMAGES or read >= MAX_PAGES:
+                    message += " (limit reached: the site may not be fully checked)"
+            else:                                         # single page
+                body, url = fetch(url)
+                all_images = find_images(body, url)
+                images = scan_images(all_images[:30], url)
+                message = f"Found {len(all_images)} images, checked {len(images)}"
+            report_id = save_report(url, images)          # for CSV and PDF
         except (ValueError, requests.RequestException) as error:
             message = f"Could not fetch: {error}"
-    return render_template("index.html", message=message, images=images, report_id=report_id)
+    return render_template("index.html", message=message, images=images,
+                        report_id=report_id)
 
 @app.errorhandler(429)               # 429 means "too many requests"
 def too_many(error):
