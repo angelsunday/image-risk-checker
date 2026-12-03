@@ -297,6 +297,14 @@ def csv_report(report_id):
     return Response("\ufeff" + out.getvalue(), mimetype="text/csv",
                     headers={"Content-Disposition": "attachment; filename=image-report.csv"})
 
+@app.route("/report/<report_id>")
+def print_report(report_id):
+    """A clean page made for printing or saving as PDF."""
+    report = REPORTS.get(report_id)
+    if not report:
+        abort(404)                      # unknown or expired report
+    return render_template("report.html", report=report)
+
 @app.route("/", methods=["GET", "POST"])
 @limiter.limit("5 per minute; 30 per day", methods=["POST"])   # per visitor
 def index():

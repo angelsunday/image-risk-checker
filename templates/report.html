@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Image report {{ report.date }}</title>
+    <!-- becomes the suggested file name -->
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        max-width: 800px;
+        margin: 2rem auto;
+        padding: 0 1rem;
+        color: #222;
+        overflow-wrap: anywhere;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        table-layout: fixed;
+        font-size: 0.8rem;
+      }
+      th,
+      td {
+        border: 1px solid #ccc;
+        padding: 0.5rem;
+        text-align: left;
+        vertical-align: top;
+      }
+      td img {
+        width: 100%;
+      }
+      tr {
+        break-inside: avoid;
+      } /* don't split a row across pages */
+      @media print {
+        button {
+          display: none;
+        } /* hide the button in the PDF */
+        body {
+          margin: 0;
+          padding: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <button onclick="window.print()">Save as PDF</button>
+    <h1>Image Copyright Risk Report</h1>
+    <p>
+      Page: {{ report.page }}<br />Date: {{ report.date.strftime('%d/%m/%Y')
+      }}<br />
+      Images listed: {{ report.rows|length }}
+    </p>
+    <p>
+      <small
+        >These results are warning signs, not legal proof. No signal does not
+        mean an image is free to use.</small
+      >
+    </p>
+
+    <table>
+      <tr>
+        <th style="width: 25%">Image</th>
+        <th style="width: 18%">Result</th>
+        <th>Details</th>
+      </tr>
+      {% for row in report.rows if row.risk != 'SKIPPED' %}
+      <!-- leave out icons -->
+      <tr>
+        <td><img src="{{ row.url }}" alt="" /></td>
+        <td><b>{{ row.risk }}</b></td>
+        <td>
+          <a href="{{ row.url }}">{{ row.url }}</a><br />{{ row.note }}<br />
+          {% for label, value in row.meta.items() %}{{ label }}: {{ value }}<br />{%
+          endfor %} {% for match in row.matches[:5] %}
+          <!-- first 5 matches; the CSV has all -->
+          Match: <a href="{{ match.url }}">{{ match.url }}</a><br />
+          {% endfor %}
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+  </body>
+</html>

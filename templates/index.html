@@ -66,6 +66,12 @@
         <a href="{{ url_for('csv_report', report_id=report_id) }}"
           >⬇ Download CSV report</a
         >
+        ·
+        <a
+          href="{{ url_for('print_report', report_id=report_id) }}"
+          target="_blank"
+          >PDF report</a
+        >
       </p>
       {% endif %}
 
