@@ -26,8 +26,13 @@ from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 
 import csv                             # writes spreadsheet-friendly files
 import uuid                            # makes random, hard-to-guess report IDs
-from flask import Response, abort      # send a file, or a "not found" error
+from flask import Response, abort        # send a file, or a "not found" error
 from html import unescape              # turns &amp; back into &
+
+import json                            # saves results as text
+import sqlite3                         # the small database file
+import time                            # pauses between pages
+from flask import jsonify              # sends progress to the browser
 
 app = Flask(__name__)
 limiter = Limiter(get_remote_address, app=app)   # counts are kept in memory
@@ -392,5 +397,93 @@ def index():
 def too_many(error):
     return render_template("index.html", images=[],
                         message="Too many scans. Please try again later."), 429
+# ---------- whole-site scan running in the background ----------
+JOB = {"id": None, "state": "idle", "text": "", "done": 0, "total": 0, "report_id": None}
+job_lock = threading.Lock()
+
+def original_name(url):
+    """WordPress copies such as photo-300x200.jpg count as one image."""
+    return re.sub(r"-\d+x\d+(?=\.\w+$)", "", url)
+
+def run_site_scan(site):
+    """Read all pages, check all images, save progress in scans.db."""
+    db = None
+    try:
+        pages = sitemap_pages(site)
+        if not pages:
+            raise ValueError("No readable sitemap found")
+        images = {}
+        for number, page in enumerate(pages, 1):          # part 1: read pages
+            JOB.update(text="Reading pages", done=number, total=len(pages))
+            try:
+                body, final_url = fetch(page)
+                for url in find_images(body, final_url):
+                    images.setdefault(original_name(url), (url, page))
+            except Exception:                              # skip a bad page
+                pass
+            time.sleep(0.5)                                # be gentle on the site
+
+        db = sqlite3.connect("scans.db")
+        db.execute("CREATE TABLE IF NOT EXISTS images "
+                   "(site TEXT, key TEXT, result TEXT, finished INTEGER, PRIMARY KEY (site, key))")
+        saved = {key: (json.loads(result), finished) for key, result, finished in
+                 db.execute("SELECT key, result, finished FROM images WHERE site = ?", (site,))}
+        todo = [item for item in images.items() if not saved.get(item[0], (None, 0))[1]]
+        JOB.update(text="Checking images", done=0, total=len(todo))
+
+        def check(item):
+            key, (url, page) = item
+            row, data = load_image(url)
+            row = judge(row, data, site, True)
+            row["found_on"] = page
+            finished = row["risk"] == "SKIPPED" or row["note"].startswith("Found on")
+            return key, row, finished
+
+        with ThreadPoolExecutor(WORKERS) as pool:          # part 2: check in batches
+            for start in range(0, len(todo), WORKERS):
+                for key, row, finished in pool.map(check, todo[start:start + WORKERS]):
+                    saved[key] = (row, finished)
+                    db.execute("INSERT OR REPLACE INTO images VALUES (?, ?, ?, ?)",
+                               (site, key, json.dumps(row), finished))
+                    JOB["done"] += 1
+                db.commit()                                # save progress
+
+        rows = sorted((saved[key][0] for key in images), key=lambda r: ORDER[r["risk"]])
+        waiting = sum(not saved[key][1] for key in images)
+        text = f"Read {len(pages)} pages, {len(rows)} images. {waiting} not fully checked."
+        JOB.update(state="done", text=text, report_id=save_report(site, rows))
+    except Exception as error:                             # show the problem on the page
+        JOB.update(state="error", text=f"Scan failed: {error}")
+    finally:
+        if db:
+            db.close()
+
+@app.route("/site-scan", methods=["POST"])
+@limiter.limit("5 per minute")
+def start_site_scan():
+    parts = urlparse(request.form.get("url", "").strip())
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return jsonify(error="Enter a full address, such as https://example.com"), 400
+    with job_lock:                                         # one site scan at a time
+        if JOB["state"] == "running":
+            return jsonify(error="A site scan is already running"), 409
+        JOB.update(id=uuid.uuid4().hex, state="running", text="Reading sitemap",
+                   done=0, total=0, report_id=None)
+    site = f"{parts.scheme}://{parts.netloc}"              # same key as scan_site.py
+    threading.Thread(target=run_site_scan, args=(site,), daemon=True).start()
+    return jsonify(JOB)
+
+@app.route("/site-progress")
+def site_progress():
+    return jsonify(JOB)                                    # the browser asks every second
+
+@app.route("/site-result/<report_id>")
+def site_result(report_id):
+    report = REPORTS.get(report_id)
+    if not report:
+        abort(404)
+    return render_template("index.html", images=report["rows"], report_id=report_id,
+                           message=request.args.get("summary", ""))
+
 if __name__ == "__main__":
         app.run(debug=os.getenv("FLASK_DEBUG") == "1")   # debug is off unless you ask for it

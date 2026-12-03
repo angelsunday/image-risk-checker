@@ -41,19 +41,13 @@
           required
         />
         <button id="scan-button">Scan</button>
+        <button type="button" id="site-button">Scan whole site</button>
       </form>
-      <!-- form="scan-form" connects this checkbox to the form above -->
-      <p>
-        <label
-          ><input
-            type="checkbox"
-            name="whole_site"
-            form="scan-form"
-            style="box-shadow: none"
-          />
-          Scan whole site (sitemap)</label
-        >
-      </p>
+      <!-- progress bar, hidden until a site scan starts -->
+      <div id="progress-box" hidden>
+        <progress id="progress-bar"></progress>
+        <p id="progress-text"></p>
+      </div>
     </header>
 
     <main>
