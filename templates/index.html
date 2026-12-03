@@ -51,6 +51,7 @@
     </header>
 
     <main>
+      <p class="message"><a href="{{ url_for('history') }}">Scan history</a></p>
       {% if message %}
       <p class="message">{{ message }}</p>
       {% endif %} {% if images %}

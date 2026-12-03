@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Scan history</title>
+    <link
+      rel="stylesheet"
+      href="{{ url_for('static', filename='style.css') }}"
+    />
+    <script>
+      // use the same dark or light theme as the home page
+      try {
+        document.documentElement.dataset.theme =
+          localStorage.getItem("theme") || "light";
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <header><h1>Scan history</h1></header>
+    <main>
+      <p><a href="{{ url_for('index') }}">← New scan</a></p>
+      {% for site, total, waiting in sites %}
+      <article class="card">
+        <div class="details">
+          <p><b>{{ site }}</b></p>
+          <p>{{ total }} images saved, {{ waiting }} not fully checked</p>
+          <a href="{{ url_for('open_history', site=site) }}">Open results</a>
+        </div>
+      </article>
+      {% else %}
+      <p>No scans saved yet.</p>
+      <!-- shown when the list is empty -->
+      {% endfor %}
+    </main>
+  </body>
+</html>

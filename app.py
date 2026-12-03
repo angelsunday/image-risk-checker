@@ -33,6 +33,7 @@ import json                            # saves results as text
 import sqlite3                         # the small database file
 import time                            # pauses between pages
 from flask import jsonify              # sends progress to the browser
+from flask import redirect, url_for     # send the browser to another page
 
 app = Flask(__name__)
 limiter = Limiter(get_remote_address, app=app)   # counts are kept in memory
@@ -415,7 +416,7 @@ def index():
         except (ValueError, requests.RequestException) as error:
             message = f"Could not fetch: {error}"
     return render_template("index.html", message=message, images=images,
-                           report_id=report_id)
+                        report_id=report_id)
 
 @app.errorhandler(429)               # 429 means "too many requests"
 def too_many(error):
@@ -492,7 +493,7 @@ def start_site_scan():
         if JOB["state"] == "running":
             return jsonify(error="A site scan is already running"), 409
         JOB.update(id=uuid.uuid4().hex, state="running", text="Reading sitemap",
-                   done=0, total=0, report_id=None)
+                done=0, total=0, report_id=None)
     site = f"{parts.scheme}://{parts.netloc}"              # same key as scan_site.py
     threading.Thread(target=run_site_scan, args=(site,), daemon=True).start()
     return jsonify(JOB)
@@ -507,7 +508,35 @@ def site_result(report_id):
     if not report:
         abort(404)
     return render_template("index.html", images=report["rows"], report_id=report_id,
-                           message=request.args.get("summary", ""))
+                        message=request.args.get("summary", ""))
+
+def read_history(query, values=()):
+    """Run a read query on scans.db."""
+    db = sqlite3.connect("scans.db")
+    try:
+        db.execute("CREATE TABLE IF NOT EXISTS images "
+                "(site TEXT, key TEXT, result TEXT, finished INTEGER, PRIMARY KEY (site, key))")
+        return db.execute(query, values).fetchall()
+    finally:
+        db.close()
+
+@app.route("/history")
+def history():
+    # one line per site: name, number of images, number still unfinished
+    sites = read_history("SELECT site, COUNT(*), SUM(finished = 0) FROM images "
+                        "GROUP BY site ORDER BY site")
+    return render_template("history.html", sites=sites)
+
+@app.route("/history/open")
+def open_history():
+    site = request.args.get("site", "")
+    found = read_history("SELECT result FROM images WHERE site = ?", (site,))
+    if not found:
+        abort(404)                          # nothing saved for this site
+    rows = sorted((json.loads(r[0]) for r in found), key=lambda r: ORDER[r["risk"]])
+    report_id = save_report(site, rows)     # makes the CSV and PDF links work
+    return redirect(url_for("site_result", report_id=report_id,
+                            summary=f"Saved results for {site}"))
 
 if __name__ == "__main__":
         app.run(debug=os.getenv("FLASK_DEBUG") == "1")   # debug is off unless you ask for it
